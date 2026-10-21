@@ -1,12 +1,13 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using TraderBot.Application.Abstractions;
 using TraderBot.Domain.Enums;
 using TraderBot.Domain.Models;
 using TraderBot.Infrastructure.Persistence.Entities;
 
 namespace TraderBot.Infrastructure.Persistence
 {
-    public sealed class CandleStore
+    public sealed class CandleStore : ICandleStore
     {
         private readonly AppDbContext _db;
         private readonly ILogger<CandleStore> _logger;
@@ -47,7 +48,7 @@ namespace TraderBot.Infrastructure.Persistence
                 {
                     Ticker = ticker,
                     Timeframe = tf,
-                    Time = c.Time,
+                    Time = NormalizeToUtc(c.Time),
                     Open = c.Open,
                     High = c.High,
                     Low = c.Low,
@@ -71,15 +72,24 @@ namespace TraderBot.Infrastructure.Persistence
             }
         }
 
-        public async Task<IReadOnlyList<Candle>> GetRangeAsync(
-            string ticker, TimeFrame tf, DateTime from, DateTime to, CancellationToken ct = default)
+        public async Task<IReadOnlyList<Candle>> GetRangeAsync(string ticker, TimeFrame tf, DateTime from, DateTime to, CancellationToken ct = default)
         {
+            from = NormalizeToUtc(from);
+            to = NormalizeToUtc(to);
+
             return await _db.Candles
                 .Where(c => c.Ticker == ticker && c.Timeframe == tf && c.Time >= from && c.Time <= to)
                 .OrderBy(c => c.Time)
                 .Select(c => new Candle(c.Time, c.Open, c.High, c.Low, c.Close, c.Volume, c.IsComplete))
                 .ToListAsync(ct);
         }
+
+        private static DateTime NormalizeToUtc(DateTime dt) => dt.Kind switch
+        {
+            DateTimeKind.Utc => dt,
+            DateTimeKind.Local => dt.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(dt, DateTimeKind.Utc)   // Unspecified → считаем UTC
+        };
 
         public async Task<IReadOnlyList<(string Ticker, TimeFrame Timeframe, int Count, DateTime LastTime)>>
             GetSummaryAsync(CancellationToken ct = default)

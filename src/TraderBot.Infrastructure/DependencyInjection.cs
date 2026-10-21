@@ -32,7 +32,9 @@ namespace TraderBot.Infrastructure
                 throw new InvalidOperationException("ConnectionStrings:Default is required.");
 
             services.AddDbContext<AppDbContext>(opt => opt.UseNpgsql(conn));
-            services.AddScoped<CandleStore>();
+
+            services.AddScoped<ICandleStore, CandleStore>();
+            services.AddScoped<CandleStore>();  // оба, чтобы DataCollector работал с конкретным типом
 
             services.AddHostedService<DataCollector>();
 
