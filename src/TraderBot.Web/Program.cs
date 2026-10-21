@@ -1,6 +1,11 @@
-﻿using System.Net.Sockets;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Serilog;
+using System.Net.Sockets;
+using TraderBot.Application;
+using TraderBot.Application.Abstractions;
+using TraderBot.Domain.Configuration;
+using TraderBot.Infrastructure;
+using Microsoft.EntityFrameworkCore;
 
 // ───────────── BOOTSTRAP LOGGER (видим ошибки старта) ─────────────
 Log.Logger = new LoggerConfiguration()
@@ -27,20 +32,19 @@ try
         .ValidateDataAnnotations()
         .ValidateOnStart();
 
-    // ───────────── HEALTH CHECKS ─────────────
+    builder.Services.AddApplication(builder.Configuration);
+    builder.Services.AddInfrastructure(builder.Configuration);
+
+    // Health checks
     var connString = builder.Configuration.GetConnectionString("Default");
     var tinkoffEndpoint = builder.Configuration["Tinkoff:Endpoint"] ?? "invest-public-api.tinkoff.ru:443";
 
     var healthChecks = builder.Services.AddHealthChecks();
-
     if (!string.IsNullOrWhiteSpace(connString))
-    {
         healthChecks.AddNpgSql(connString, name: "postgres", tags: new[] { "db" });
-    }
 
     healthChecks.AddCheck("tinkoff-api", new TcpHealthCheck(tinkoffEndpoint), tags: new[] { "external" });
 
-    // ───────────── PIPELINE ─────────────
     builder.Services.AddControllers();
     builder.Services.AddEndpointsApiExplorer();
     builder.Services.AddSwaggerGen();
@@ -57,9 +61,43 @@ try
         app.UseSwaggerUI();
     }
 
+    using (var scope = app.Services.CreateScope())
+    {
+        var db = scope.ServiceProvider.GetRequiredService<TraderBot.Infrastructure.Persistence.AppDbContext>();
+        await db.Database.MigrateAsync();
+        app.Logger.LogInformation("DB migrations applied");
+    }
+
     app.MapControllers();
     app.MapHealthChecks("/health");
     app.MapGet("/", () => Results.Ok(new { service = "TraderBot.Web", status = "running" }));
+
+    if (app.Environment.IsDevelopment())
+    {
+        app.MapGet("/debug/tinkoff/{ticker}", async (
+            string ticker,
+            ITinkoffClient client,
+            CancellationToken ct) =>
+        {
+            var uid = await client.GetInstrumentUidAsync(ticker, ct);
+            var price = await client.GetLastPriceAsync(ticker, ct);
+            return Results.Ok(new { ticker, uid, price });
+        });
+
+        app.MapGet("/debug/db/summary", async (
+            TraderBot.Infrastructure.Persistence.CandleStore store,
+            CancellationToken ct) =>
+        {
+            var summary = await store.GetSummaryAsync(ct);
+            return Results.Ok(summary.Select(s => new
+            {
+                ticker = s.Ticker,
+                timeframe = s.Timeframe.ToString(),
+                count = s.Count,
+                lastTime = s.LastTime
+            }));
+        });
+    }
 
     app.Run();
 }
@@ -71,16 +109,6 @@ catch (Exception ex)
 finally
 {
     Log.CloseAndFlush();
-}
-
-// ───────────── ВСПОМОГАТЕЛЬНЫЕ ТИПЫ ─────────────
-public sealed class TinkoffOptions
-{
-    public const string SectionName = "Tinkoff";
-
-    public string Token { get; init; } = "";
-    public bool Sandbox { get; init; } = true;
-    public string Endpoint { get; init; } = "invest-public-api.tinkoff.ru:443";
 }
 
 /// Проверяет TCP-соединение с Tinkoff API (без авторизации).
@@ -97,8 +125,7 @@ public sealed class TcpHealthCheck : IHealthCheck
     }
 
     public async Task<HealthCheckResult> CheckHealthAsync(
-        HealthCheckContext context,
-        CancellationToken cancellationToken = default)
+        HealthCheckContext context, CancellationToken cancellationToken = default)
     {
         try
         {
