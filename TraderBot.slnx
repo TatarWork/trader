@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/TraderBot.Application/TraderBot.Application.csproj" />
+    <Project Path="src/TraderBot.Backtester/TraderBot.Backtester.csproj" />
+    <Project Path="src/TraderBot.Domain/TraderBot.Domain.csproj" />
+    <Project Path="src/TraderBot.Infrastructure/TraderBot.Infrastructure.csproj" />
+    <Project Path="src/TraderBot.Web/TraderBot.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TraderBot.Tests/TraderBot.Tests.csproj" />
+  </Folder>
+</Solution>
