@@ -33,3 +33,5 @@ pgdata/
 # OS
 .DS_Store
 Thumbs.db
+# Local compose override (не для VPS)
+compose.override.yaml

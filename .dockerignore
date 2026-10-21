@@ -1,0 +1,17 @@
+﻿**/bin/
+**/obj/
+**/.vs/
+**/.vscode/
+**/.idea/
+**/.git/
+**/*.user
+**/*.suo
+**/README.md
+**/.editorconfig
+tests/
+.env
+.env.*
+!.env.example
+compose.override.yaml
+docker-compose.override.local.yaml
+pgdata/
