@@ -1,0 +1,35 @@
+﻿# .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+TestResults/
+[Dd]ebug/
+[Rr]elease/
+artifacts/
+*.log
+
+# IDE
+.idea/
+.vscode/
+
+# Секреты
+.env
+.env.*
+!.env.example
+appsettings.*.local.json
+secrets.json
+*.pfx
+certs/
+
+# Docker
+.docker/
+docker-compose.override.local.yaml
+
+# Данные
+pgdata/
+
+# OS
+.DS_Store
+Thumbs.db
