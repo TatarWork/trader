@@ -1,4 +1,4 @@
-﻿# .NET
+﻿# ───────── .NET ─────────
 bin/
 obj/
 *.user
@@ -10,11 +10,11 @@ TestResults/
 artifacts/
 *.log
 
-# IDE
+# ───────── IDE ─────────
 .idea/
 .vscode/
 
-# Секреты
+# ───────── Секреты (КРИТИЧНО) ─────────
 .env
 .env.*
 !.env.example
@@ -23,15 +23,16 @@ secrets.json
 *.pfx
 certs/
 
-# Docker
+# ───────── Docker ─────────
 .docker/
 docker-compose.override.local.yaml
 
-# Данные
+# ───────── Данные PostgreSQL ─────────
 pgdata/
 
-# OS
+# ───────── Локальные override-файлы ─────────
+docker-compose.override.yml
+
+# ───────── OS ─────────
 .DS_Store
 Thumbs.db
-# Local compose override (не для VPS)
-compose.override.yaml

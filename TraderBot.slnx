@@ -9,4 +9,7 @@
   <Folder Name="/tests/">
     <Project Path="tests/TraderBot.Tests/TraderBot.Tests.csproj" />
   </Folder>
+  <Project Path="docker-compose.dcproj">
+    <Build />
+  </Project>
 </Solution>
