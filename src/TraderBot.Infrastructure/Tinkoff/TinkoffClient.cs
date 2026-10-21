@@ -56,36 +56,70 @@ namespace TraderBot.Infrastructure.Tinkoff
         }
 
         public async Task<IReadOnlyList<DomainCandle>> GetHistoricalCandlesAsync(
-            string ticker, DateTime from, DateTime to, TimeFrame timeframe, CancellationToken ct = default)
+    string ticker, DateTime from, DateTime to, TimeFrame timeframe, CancellationToken ct = default)
         {
             var uid = await GetInstrumentUidAsync(ticker, ct);
+            var interval = MapTimeFrame(timeframe);
+            var step = TimeSpan.FromMinutes(TfToMinutes(timeframe) * 500); // Tinkoff лимит ~500 свечей/запрос
 
-            var request = new GetCandlesRequest
+            var allCandles = new List<DomainCandle>();
+            var cursor = from;
+
+            while (cursor < to)
             {
-                InstrumentId = uid,
-                From = Timestamp.FromDateTime(from.ToUniversalTime()),
-                To = Timestamp.FromDateTime(to.ToUniversalTime()),
-                Interval = MapTimeFrame(timeframe)
-            };
+                var chunkTo = cursor.Add(step);
+                if (chunkTo > to) chunkTo = to;
 
-            var response = await _client.MarketData.GetCandlesAsync(request, cancellationToken: ct);
+                var request = new GetCandlesRequest
+                {
+                    InstrumentId = uid,
+                    From = Timestamp.FromDateTime(cursor.ToUniversalTime()),
+                    To = Timestamp.FromDateTime(chunkTo.ToUniversalTime()),
+                    Interval = interval
+                };
 
-            var candles = response.Candles
-                .Select(c => new DomainCandle(
-                    Time: c.Time.ToDateTime(),
-                    Open: ToDecimal(c.Open),
-                    High: ToDecimal(c.High),
-                    Low: ToDecimal(c.Low),
-                    Close: ToDecimal(c.Close),
-                    Volume: c.Volume,
-                    IsComplete: c.IsComplete))
+                var response = await _client.MarketData.GetCandlesAsync(request, cancellationToken: ct);
+
+                if (response.Candles.Count > 0)
+                {
+                    allCandles.AddRange(response.Candles.Select(c => new DomainCandle(
+                        Time: c.Time.ToDateTime(),
+                        Open: ToDecimal(c.Open),
+                        High: ToDecimal(c.High),
+                        Low: ToDecimal(c.Low),
+                        Close: ToDecimal(c.Close),
+                        Volume: c.Volume,
+                        IsComplete: c.IsComplete)));
+                }
+
+                cursor = chunkTo;
+            }
+
+            // Убираем дубли по Time (могут попасть на стыке чанков)
+            var result = allCandles
+                .GroupBy(c => c.Time)
+                .Select(g => g.First())
                 .OrderBy(c => c.Time)
                 .ToList();
 
             _logger.LogDebug("Loaded {Count} candles {Ticker} {From:u}..{To:u} ({Interval})",
-                candles.Count, ticker, from, to, timeframe);
-            return candles;
+                result.Count, ticker, from, to, timeframe);
+
+            return result;
         }
+
+        private static int TfToMinutes(TimeFrame tf) => tf switch
+        {
+            TimeFrame.Min1 => 1,
+            TimeFrame.Min5 => 5,
+            TimeFrame.Min15 => 15,
+            TimeFrame.Min30 => 30,
+            TimeFrame.Hour1 => 60,
+            TimeFrame.Hour2 => 120,
+            TimeFrame.Hour4 => 240,
+            TimeFrame.Day1 => 1440,
+            _ => 5
+        };
 
         public async Task<decimal> GetLastPriceAsync(string ticker, CancellationToken ct = default)
         {
