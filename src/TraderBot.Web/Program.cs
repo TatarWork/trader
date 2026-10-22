@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Serilog;
 using System.Net.Sockets;
@@ -5,7 +6,7 @@ using TraderBot.Application;
 using TraderBot.Application.Abstractions;
 using TraderBot.Domain.Configuration;
 using TraderBot.Infrastructure;
-using Microsoft.EntityFrameworkCore;
+using TraderBot.Web.Hubs;
 
 // ───────────── BOOTSTRAP LOGGER (видим ошибки старта) ─────────────
 Log.Logger = new LoggerConfiguration()
@@ -34,6 +35,9 @@ try
 
     builder.Services.AddApplication(builder.Configuration);
     builder.Services.AddInfrastructure(builder.Configuration);
+
+    builder.Services.AddSignalR();
+    builder.Services.AddSingleton<TraderBot.Application.Abstractions.ISignalNotifier, SignalRNotifier>();
 
     // Health checks
     var connString = builder.Configuration.GetConnectionString("Default");
@@ -69,6 +73,10 @@ try
     }
 
     app.MapControllers();
+
+    app.UseStaticFiles();
+    app.MapHub<SignalHub>("/hub/signals");
+
     app.MapHealthChecks("/health");
     app.MapGet("/", () => Results.Ok(new { service = "TraderBot.Web", status = "running" }));
 
@@ -96,6 +104,39 @@ try
                 count = s.Count,
                 lastTime = s.LastTime
             }));
+        });
+
+        app.MapGet("/debug/signals/recent", async (
+        TraderBot.Application.Abstractions.ISignalRepository repo,
+        int limit = 50,
+        CancellationToken ct = default) =>
+        {
+            var signals = await repo.GetRecentAsync(limit, ct);
+            return Results.Ok(signals.Select(s => new
+            {
+                s.Id,
+                s.Ticker,
+                SignalTime = s.SignalTime.ToString("yyyy-MM-dd HH:mm"),
+                Direction = s.Direction.ToString(),
+                s.EntryPrice,
+                s.StopPrice,
+                s.TakePrice,
+                s.Quantity,
+                s.RsiFast,
+                s.Atr,
+                s.Vwap,
+                s.ExpectedProfit,
+                s.MaxLoss,
+                s.Status
+            }));
+        });
+
+        app.MapPost("/debug/signals/scan", async (
+            TraderBot.Infrastructure.Scanners.ScannerService scanner,
+            CancellationToken ct) =>
+        {
+            await scanner.ScanNowAsync(ct);
+            return Results.Ok(new { status = "scan triggered" });
         });
     }
 

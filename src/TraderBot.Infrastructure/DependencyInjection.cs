@@ -1,44 +1,48 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using TraderBot.Application.Abstractions;
 using TraderBot.Domain.Configuration;
 using TraderBot.Infrastructure.Collectors;
 using TraderBot.Infrastructure.Persistence;
+using TraderBot.Infrastructure.Scanners;
 using TraderBot.Infrastructure.Tinkoff;
 
-namespace TraderBot.Infrastructure
+namespace TraderBot.Infrastructure;
+
+public static class DependencyInjection
 {
-    public static class DependencyInjection
+    public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
-        public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
-        {
-            services
-                .AddOptions<TinkoffOptions>()
-                .Bind(configuration.GetSection(TinkoffOptions.SectionName))
-                .ValidateDataAnnotations()
-                .ValidateOnStart();
+        services.AddOptions<TinkoffOptions>()
+            .Bind(configuration.GetSection(TinkoffOptions.SectionName))
+            .ValidateDataAnnotations().ValidateOnStart();
 
-            services
-                .AddOptions<DataCollectorOptions>()
-                .Bind(configuration.GetSection(DataCollectorOptions.SectionName))
-                .ValidateDataAnnotations()
-                .ValidateOnStart();
+        services.AddOptions<DataCollectorOptions>()
+            .Bind(configuration.GetSection(DataCollectorOptions.SectionName))
+            .ValidateDataAnnotations().ValidateOnStart();
 
-            services.AddSingleton<ITinkoffClient, TinkoffClient>();
+        services.AddOptions<LiveScannerOptions>()
+            .Bind(configuration.GetSection(LiveScannerOptions.SectionName))
+            .ValidateDataAnnotations().ValidateOnStart();
 
-            var conn = configuration.GetConnectionString("Default");
-            if (string.IsNullOrWhiteSpace(conn))
-                throw new InvalidOperationException("ConnectionStrings:Default is required.");
+        services.AddSingleton<ITinkoffClient, TinkoffClient>();
 
-            services.AddDbContext<AppDbContext>(opt => opt.UseNpgsql(conn));
+        var conn = configuration.GetConnectionString("Default");
+        if (string.IsNullOrWhiteSpace(conn))
+            throw new InvalidOperationException("ConnectionStrings:Default is required.");
 
-            services.AddScoped<ICandleStore, CandleStore>();
-            services.AddScoped<CandleStore>();  // оба, чтобы DataCollector работал с конкретным типом
+        services.AddDbContext<AppDbContext>(opt => opt.UseNpgsql(conn));
+        services.AddScoped<CandleStore>();
+        services.AddScoped<ICandleStore>(sp => sp.GetRequiredService<CandleStore>());
+        services.AddScoped<ISignalRepository, SignalRepository>();
 
-            services.AddHostedService<DataCollector>();
+        services.AddHostedService<DataCollector>();
 
-            return services;
-        }
+        // ScannerService: и как hosted, и как singleton для /debug/signals/scan
+        services.AddSingleton<ScannerService>();
+        services.AddHostedService(sp => sp.GetRequiredService<ScannerService>());
+
+        return services;
     }
 }
