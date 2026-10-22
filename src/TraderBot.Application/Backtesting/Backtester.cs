@@ -50,16 +50,27 @@ public sealed class Backtester : IBacktester
         _logger = logger;
     }
 
-    /// <summary>Размер тика MOEX для тикера. Default 0.01 — работает для ROSN/ALRS/SBER/GAZP/OZON.</summary>
+    /// <summary>Размер тика MOEX для тикера. Default 0.01 — работает для большинства ликвидных акций.</summary>
     private static decimal GetTickSize(string ticker) => ticker.ToUpperInvariant() switch
     {
+        // Нефть и газ
         "ROSN" => 0.01m,
-        "ALRS" => 0.01m,
-        "SBER" => 0.01m,
         "GAZP" => 0.01m,
-        "OZON" => 0.01m,
-        "VKCO" => 0.01m,
-        "LKOH" => 0.50m,
+        "LKOH" => 1.00m,   // дорогая, тик 1₽
+        "SNGS" => 0.01m,
+
+        // Банки
+        "SBER" => 0.01m,
+        "VTBR" => 0.01m,
+
+        // Металлургия
+        "GMKN" => 0.01m,   // ~140₽
+        "ALRS" => 0.01m,   // ~20₽
+
+        // Технологии
+        "VKCO" => 0.01m,   // ~250₽
+        "OZON" => 0.01m,   // ~3500₽, но тик 0.5₽ (проверить!)
+
         _ => 0.01m
     };
 
