@@ -2,60 +2,54 @@ using Microsoft.Extensions.Options;
 using TraderBot.Domain.Configuration;
 using TraderBot.Domain.Models;
 
-namespace TraderBot.Application.Indicators
+namespace TraderBot.Application.Indicators;
+
+/// <summary>
+/// Mean reversion LONG-триггер (экран 3, Min5).
+/// Все условия должны выполниться:
+/// 1. RSI(7) &lt; RsiOversoldThreshold (25) — сильная перепроданность.
+/// 2. Close &lt; BB lower — цена у/below нижней полосы (экстремум).
+/// 3. Бычья разворотная свеча: Close > Open И Close в верхних 30% диапазона бара.
+/// 4. Volume &gt; VolumeMultiplier × avg(VolumeAvgPeriod) — покупатели пришли на объёме.
+/// 5. Close &lt;= VWAP — покупаем у/ниже справедливой цены (возврат к среднему).
+/// </summary>
+public sealed class EntryTrigger : IEntryTrigger
 {
-    /// <summary>
-    /// Экран 3: пробой локального максимума + объём выше среднего.
-    ///
-    /// Условия входа (все должны выполниться):
-    /// 1. Close текущего бара > max(High) за BreakoutLookback предыдущих баров — пробой.
-    /// 2. Volume текущего бара > avg(Volume) за VolumeAvgPeriod предыдущих баров — подтверждение.
-    /// 3. Close > Open — бычья свеча (покупатели доминируют).
-    /// 4. Close в верхних 30% диапазона бара — покупатели удержали цену у максимума
-    ///    (не «пробой на тени», когда цена откатилась к середине).
-    ///
-    /// Пункты 3–4 отсеивают «ложные пробои», когда цена колет уровень и сразу откатывается.
-    /// </summary>
-    public sealed class EntryTrigger : IEntryTrigger
+    private readonly IndicatorSettings _cfg;
+    public EntryTrigger(IOptions<IndicatorSettings> opts) => _cfg = opts.Value;
+
+    public EntryResult TryDetect(IReadOnlyList<Candle> window, IndicatorSnapshot current)
     {
-        private readonly IndicatorSettings _cfg;
-        public EntryTrigger(IOptions<IndicatorSettings> opts) => _cfg = opts.Value;
+        var minNeeded = Math.Max(_cfg.VolumeAvgPeriod, _cfg.BbPeriod) + 1;
+        if (window.Count < minNeeded)
+            return new(false, 0, $"Insufficient window: {window.Count} < {minNeeded}");
 
-        public EntryResult TryDetect(string ticker, IReadOnlyList<Candle> window)
-        {
-            var minNeeded = Math.Max(_cfg.BreakoutLookback, _cfg.VolumeAvgPeriod) + 1;
-            if (window.Count < minNeeded)
-                return new(false, 0, $"Insufficient window: {window.Count} < {minNeeded}");
+        if (!current.RsiFast.HasValue || !current.BbLower.HasValue || !current.Vwap.HasValue)
+            return new(false, 0, "Indicators not ready (RSI(7), BB lower, VWAP)");
 
-            var current = window[^1];
-            var previous = window.Take(window.Count - 1).ToList();
+        var bar = window[^1];
+        var previous = window.Take(window.Count - 1).ToList();
 
-            // 1. Пробой локального максимума
-            var localHigh = previous.TakeLast(_cfg.BreakoutLookback).Max(c => c.High);
-            if (current.Close <= localHigh)
-                return new(false, 0, $"No breakout: close {current.Close:F2} ≤ high {localHigh:F2}");
+        if (current.RsiFast.Value >= _cfg.RsiOversoldThreshold)
+            return new(false, 0, $"RSI(7) {current.RsiFast:F1} >= {_cfg.RsiOversoldThreshold:F0}");
 
-            // 2. Объём выше среднего
-            var avgVolume = previous.TakeLast(_cfg.VolumeAvgPeriod).Average(c => (decimal)c.Volume);
-            if (current.Volume <= avgVolume)
-                return new(false, 0, $"Low volume: {current.Volume} ≤ avg {avgVolume:F0}");
+        if (current.Close >= current.BbLower.Value)
+            return new(false, 0, $"Close {current.Close:F2} >= BB lower {current.BbLower:F2}");
 
-            // 3. Бычья свеча: close > open
-            if (current.Close <= current.Open)
-                return new(false, 0,
-                    $"Not a bullish candle: close {current.Close:F2} ≤ open {current.Open:F2}");
+        if (bar.Close <= bar.Open)
+            return new(false, 0, $"Not bullish: close {bar.Close:F2} <= open {bar.Open:F2}");
+        var range = bar.High - bar.Low;
+        if (range > 0 && (bar.High - bar.Close) / range > 0.3m)
+            return new(false, 0, $"Close not in top 30% of bar");
 
-            // 4. Close в верхних 30% диапазона бара
-            var range = current.High - current.Low;
-            if (range > 0)
-            {
-                var upperFractionFromHigh = (current.High - current.Close) / range;   // 0 = закрытие на high
-                if (upperFractionFromHigh > 0.3m)
-                    return new(false, 0,
-                        $"Close in lower 70% of range: close {current.Close:F2}, high {current.High:F2}, low {current.Low:F2}");
-            }
+        var avgVolume = previous.TakeLast(_cfg.VolumeAvgPeriod).Average(c => (decimal)c.Volume);
+        var requiredVolume = avgVolume * _cfg.VolumeMultiplier;
+        if (bar.Volume < requiredVolume)
+            return new(false, 0, $"Low volume: {bar.Volume} < {requiredVolume:F0} (avg {avgVolume:F0} × {_cfg.VolumeMultiplier:F1})");
 
-            return new(true, current.Close, null);
-        }
+        if (current.Close > current.Vwap.Value)
+            return new(false, 0, $"Close {current.Close:F2} > VWAP {current.Vwap:F2}");
+
+        return new(true, bar.Close, null);
     }
 }

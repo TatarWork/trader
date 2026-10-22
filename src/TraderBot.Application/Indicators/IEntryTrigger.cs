@@ -1,15 +1,14 @@
 using TraderBot.Domain.Models;
 
-namespace TraderBot.Application.Indicators
+namespace TraderBot.Application.Indicators;
+
+public sealed record EntryResult(bool Triggered, decimal EntryPrice, string? Reason);
+
+public interface IEntryTrigger
 {
     /// <summary>
-    /// Экран 3: пробой локального максимума + объём выше среднего.
+    /// Проверка mean-reversion LONG-триггера на Min5.
+    /// window: последние N баров (включая текущий), current: снапшот текущего бара.
     /// </summary>
-    public interface IEntryTrigger
-    {
-        /// <summary>
-        /// Проверяет окно Min5-свечей (последняя = текущая). Всего нужно max(BreakoutLookback, VolumeAvgPeriod)+1.
-        /// </summary>
-        EntryResult TryDetect(string ticker, IReadOnlyList<Candle> window);
-    }
+    EntryResult TryDetect(IReadOnlyList<Candle> window, IndicatorSnapshot current);
 }

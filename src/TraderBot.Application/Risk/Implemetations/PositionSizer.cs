@@ -8,36 +8,47 @@ namespace TraderBot.Application.Risk.Implemetations
 {
     public sealed class PositionSizer : IPositionSizer
     {
-        private readonly RiskOptions _riskConfig;
+        private readonly RiskOptions _cfg;
+        public PositionSizer(IOptions<RiskOptions> options) => _cfg = options.Value;
 
-        public PositionSizer(IOptions<RiskOptions> options) => _riskConfig = options.Value;
-
-        public PositionPlan Calculate(decimal deposit, decimal entryPrice, TradePhase phase, TradeDirection direction)
+        public PositionPlan Calculate(
+            decimal deposit,
+            decimal entryPrice,
+            decimal stopPrice,
+            decimal takePercent,
+            TradeDirection direction)
         {
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(deposit, nameof(deposit));
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(entryPrice, nameof(entryPrice));
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(stopPrice, nameof(stopPrice));
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(takePercent, nameof(takePercent));
 
-            var s = _riskConfig.StopPercent;
-            var c = _riskConfig.CommissionPerSide;
-            var t = _riskConfig.TakeFor(phase);
+            var c = _cfg.CommissionPerSide;
 
-            // Q = R×D / (P×(s + 2c)) — риск-бюджет
-            var riskBudget = deposit * _riskConfig.MaxRiskPerTrade;
-            var lossPerShare = entryPrice * (s + 2 * c);
+            var priceLoss = direction == TradeDirection.Long
+                ? entryPrice - stopPrice
+                : stopPrice - entryPrice;
+            if (priceLoss <= 0)
+                throw new InvalidOperationException(
+                    $"Stop not on correct side: {direction}, entry={entryPrice:F2}, stop={stopPrice:F2}");
+
+            var feesPerShare = (entryPrice + stopPrice) * c;
+            var lossPerShare = priceLoss + feesPerShare;
+
+            var riskBudget = deposit * _cfg.MaxRiskPerTrade;
             var qByRisk = riskBudget / lossPerShare;
-
-            // Q = L×D / P — лимит плеча
-            var qByLeverage = _riskConfig.MaxLeverage * deposit / entryPrice;
+            var qByLeverage = _cfg.MaxLeverage * deposit / entryPrice;
 
             var rawQty = Math.Min(qByRisk, qByLeverage);
-            var qty = (int)(Math.Floor(rawQty / _riskConfig.LotSize) * _riskConfig.LotSize);
+            var qty = (int)(Math.Floor(rawQty / _cfg.LotSize) * _cfg.LotSize);
 
             if (qty <= 0)
                 throw new InvalidOperationException(
-                    $"Position too small: deposit={deposit:F2}, P={entryPrice:F2}, rawQty={rawQty:F2}, lot={_riskConfig.LotSize}");
+                    $"Position too small: D={deposit:F2}, entry={entryPrice:F2}, stop={stopPrice:F2}, qty={rawQty:F2}");
 
-            var stopPrice = direction == TradeDirection.Long ? entryPrice * (1 - s) : entryPrice * (1 + s);
-            var takePrice = direction == TradeDirection.Long ? entryPrice * (1 + t) : entryPrice * (1 - t);
+            var takePrice = direction == TradeDirection.Long
+                ? entryPrice * (1 + takePercent)
+                : entryPrice * (1 - takePercent);
 
             var lossAtStop = CalcPnl(direction, entryPrice, stopPrice, qty, c);
             var profitAtTake = CalcPnl(direction, entryPrice, takePrice, qty, c);
@@ -54,10 +65,8 @@ namespace TraderBot.Application.Risk.Implemetations
                 ExpectedProfitAtTake: profitAtTake);
         }
 
-        /// <summary>
-        /// Net P&L по сделке с учётом комиссий с обеих сторон.
-        /// </summary>
-        public static decimal CalcPnl(TradeDirection dir, decimal entry, decimal exit, int qty, decimal commPerSide)
+        public static decimal CalcPnl(
+            TradeDirection dir, decimal entry, decimal exit, int qty, decimal commPerSide)
         {
             var gross = dir == TradeDirection.Long ? (exit - entry) * qty : (entry - exit) * qty;
             var commissions = (entry + exit) * qty * commPerSide;

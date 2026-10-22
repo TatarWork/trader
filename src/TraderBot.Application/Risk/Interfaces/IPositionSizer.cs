@@ -6,9 +6,14 @@ namespace TraderBot.Application.Risk.Interfaces
     public interface IPositionSizer
     {
         /// <summary>
-        /// Рассчитать план сделки: количество акций, стоп, тейк, плечо, ожидаемые P&L.
-        /// Бросает InvalidOperationException, если позиция слишком мала для депозита.
+        /// Рассчитать план: qty, stop, take, RR. Стоп и take задаются вызывающей стороной
+        /// (для ATR-стопа) — PosSizer только соблюдает риск-бюджет и лимит плеча.
         /// </summary>
-        PositionPlan Calculate(decimal deposit, decimal entryPrice, TradePhase phase, TradeDirection direction);
+        PositionPlan Calculate(
+            decimal deposit,
+            decimal entryPrice,
+            decimal stopPrice,
+            decimal takePercent,
+            TradeDirection direction);
     }
 }
