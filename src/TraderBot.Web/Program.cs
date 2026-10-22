@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Options;
 using Serilog;
 using System.Net.Sockets;
 using TraderBot.Application;
@@ -129,6 +130,43 @@ try
                 s.MaxLoss,
                 s.Status
             }));
+        });
+
+        app.MapPost("/debug/signals/fake", async (
+            TraderBot.Application.Abstractions.ISignalRepository repo,
+            TraderBot.Application.Abstractions.ISignalNotifier notifier,
+            CancellationToken ct) =>
+        {
+            var signal = new TraderBot.Domain.Models.SetupSignalRecord
+            {
+                Ticker = "TEST",
+                SignalTime = DateTime.UtcNow,
+                Direction = TraderBot.Domain.Enums.TradeDirection.Long,
+                Phase = TraderBot.Domain.Enums.TradePhase.Continuation,
+                EntryPrice = 380.00m,
+                StopPrice = 378.10m,
+                TakePrice = 385.70m,
+                Quantity = 50,
+                Atr = 1.27m,
+                RsiFast = 8.5m,
+                Vwap = 381.20m,
+                ExpectedProfit = 285.00m,
+                MaxLoss = 95.00m,
+                Status = "New",
+                CreatedAt = DateTime.UtcNow
+            };
+
+            var saved = await repo.TrySaveAsync(signal, ct);
+            if (saved)
+                await notifier.NotifySignalAsync(signal, ct);
+
+            return Results.Ok(new
+            {
+                status = saved ? "fake signal saved and pushed" : "duplicate (already exists)",
+                ticker = signal.Ticker,
+                time = signal.SignalTime.ToString("yyyy-MM-dd HH:mm:ss"),
+                id = signal.Id
+            });
         });
 
         app.MapPost("/debug/signals/scan", async (
