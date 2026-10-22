@@ -14,6 +14,7 @@ public sealed record RiskOptions
 
     [Range(0.5, 5.0)] public decimal AtrStopMultiplier { get; init; } = 1.5m;
     [Range(0.001, 0.02)] public decimal MinStopPercent { get; init; } = 0.003m;
+    [Range(1, 100)] public int MinStopTicks { get; init; } = 20;
 
     [Range(1.0, 4.0)] public decimal MaxLeverage { get; init; } = 2.2m;
     [Range(0.001, 0.05)] public decimal MaxRiskPerTrade { get; init; } = 0.01m;
@@ -24,7 +25,7 @@ public sealed record RiskOptions
 
     [Range(1, 100_000)] public int LotSize { get; init; } = 1;
 
-    // Deprecated (для RiskGuard — не используется)
+    // Deprecated (для обратной совместимости)
     [Range(0.001, 0.01)] public decimal StopPercent { get; init; } = 0.005m;
     [Range(0.001, 0.05)] public decimal TakeImpulse { get; init; } = 0.015m;
     [Range(0.001, 0.05)] public decimal TakeCorrection { get; init; } = 0.015m;

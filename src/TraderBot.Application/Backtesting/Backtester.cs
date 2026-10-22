@@ -50,6 +50,34 @@ public sealed class Backtester : IBacktester
         _logger = logger;
     }
 
+    /// <summary>Размер тика MOEX для тикера. Default 0.01 — работает для ROSN/ALRS/SBER/GAZP/OZON.</summary>
+    private static decimal GetTickSize(string ticker) => ticker.ToUpperInvariant() switch
+    {
+        "ROSN" => 0.01m,
+        "ALRS" => 0.01m,
+        "SBER" => 0.01m,
+        "GAZP" => 0.01m,
+        "OZON" => 0.01m,
+        "VKCO" => 0.01m,
+        "LKOH" => 0.50m,
+        _ => 0.01m
+    };
+
+    /// <summary>Стоп = max(ATR-стоп, %-стоп, ticks-стоп). Возвращает (дистанция, причина).</summary>
+    private (decimal StopDist, string Reason) ComputeStopDist(
+        string ticker, decimal entryPrice, decimal atr)
+    {
+        var atrStop = atr * _risk.AtrStopMultiplier;
+        var percentStop = _risk.MinStopPercent * entryPrice;
+        var ticksStop = _risk.MinStopTicks * GetTickSize(ticker);
+
+        var max = Math.Max(Math.Max(atrStop, percentStop), ticksStop);
+        var reason = max == atrStop ? "ATR"
+                   : max == percentStop ? "Percent"
+                   : "Ticks";
+        return (max, reason);
+    }
+
     public async Task<BacktestResult> RunAsync(
         string ticker, DateTime from, DateTime to,
         BacktestOptions options, CancellationToken ct = default)
@@ -82,6 +110,7 @@ public sealed class Backtester : IBacktester
         int totalBars = 0, inSession = 0, riskOk = 0, trendOk = 0, setupOk = 0, entryOk = 0;
         int rejectedByTrend = 0, rejectedBySetup = 0, rejectedByEntry = 0;
         int rejectedNotReady = 0, rejectedRsi = 0, rejectedBullish = 0, rejectedRange = 0, rejectedVolume = 0, rejectedVwap = 0;
+        int stopsByAtr = 0, stopsByPercent = 0, stopsByTicks = 0;
 
         int i = 0, h2Ptr = -1, m30Ptr = -1;
         var trendTfMin = _indicator.TrendTimeframe.ToMinutes();
@@ -97,7 +126,6 @@ public sealed class Backtester : IBacktester
             if (barMinutes < SessionStartMinutesUtc || barMinutes > SessionLastEntryMinutesUtc) { i++; continue; }
             inSession++;
 
-            // Нужен предыдущий бар для проверки RSI(2) на N-1
             if (i < 1) { i++; continue; }
 
             var day = bar.Time.Date;
@@ -109,15 +137,12 @@ public sealed class Backtester : IBacktester
             while (m30Ptr + 1 < min30.Count && min30[m30Ptr + 1].Time.AddMinutes(setupTfMin) <= bar.Time) m30Ptr++;
             if (h2Ptr < 0 || m30Ptr < 0) { i++; continue; }
 
-            // Экран 1: тренд
             if (!_trend.IsUptrend(hour2Snap[h2Ptr])) { rejectedByTrend++; i++; continue; }
             trendOk++;
 
-            // Экран 2: setup
             if (!_setup.Evaluate(min30Snap[m30Ptr]).InZone) { rejectedBySetup++; i++; continue; }
             setupOk++;
 
-            // Экран 3: reversal на баре i, oversold на баре i-1
             var window = GetWindow(min5, i, windowSize);
             var entryCheck = _entry.TryDetect(window, min5Snap[i], min5Snap[i - 1]);
 
@@ -130,14 +155,12 @@ public sealed class Backtester : IBacktester
                 else if (reason.Contains("top 30%")) rejectedRange++;
                 else if (reason.Contains("volume")) rejectedVolume++;
                 else if (reason.Contains("VWAP")) rejectedVwap++;
-
                 rejectedByEntry++;
                 i++;
                 continue;
             }
             entryOk++;
 
-            // Вход на следующем баре по Open
             var entryBar = min5[i + 1];
             var entryMinutes = entryBar.Time.Hour * 60 + entryBar.Time.Minute;
             if (entryMinutes < SessionStartMinutesUtc || entryMinutes > SessionLastEntryMinutesUtc) { i++; continue; }
@@ -146,7 +169,12 @@ public sealed class Backtester : IBacktester
             if (min5Snap[i].Atr is null) { i++; continue; }
 
             var atr = min5Snap[i].Atr!.Value;
-            var stopDist = Math.Max(atr * _risk.AtrStopMultiplier, _risk.MinStopPercent * entryPrice);
+            var (stopDist, stopReason) = ComputeStopDist(ticker, entryPrice, atr);
+
+            if (stopReason == "ATR") stopsByAtr++;
+            else if (stopReason == "Percent") stopsByPercent++;
+            else stopsByTicks++;
+
             var stopPrice = entryPrice - stopDist;
             var takePercent = _risk.TakeLong;
 
@@ -191,6 +219,8 @@ public sealed class Backtester : IBacktester
             trendOk, rejectedByTrend, setupOk, rejectedBySetup, entryOk, rejectedByEntry);
         _logger.LogInformation("Entry rejections: notReady={NotReady}, RSI={Rsi}, NotBullish={Bull}, Range={Range}, Volume={Volume}, VWAP={Vwap}",
             rejectedNotReady, rejectedRsi, rejectedBullish, rejectedRange, rejectedVolume, rejectedVwap);
+        _logger.LogInformation("Stop reasons: ATR={Atr}, Percent={Percent}, Ticks={Ticks}",
+            stopsByAtr, stopsByPercent, stopsByTicks);
 
         return ComputeResult(ticker, from, to, options.InitialDeposit, deposit, trades, maxDd);
     }
