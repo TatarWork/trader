@@ -7,8 +7,13 @@ public sealed record EntryResult(bool Triggered, decimal EntryPrice, string? Rea
 public interface IEntryTrigger
 {
     /// <summary>
-    /// Проверка mean-reversion LONG-триггера на Min5.
-    /// window: последние N баров (включая текущий), current: снапшот текущего бара.
+    /// Проверка reversal-паттерна:
+    /// - oversoldBar (бар N-1): RSI(2) &lt; threshold → перепродано
+    /// - reversalBar (бар N): бычья свеча, close в top 30%, объём, VWAP
+    /// Вход выполняется Backtester'ом на баре N+1 (следующим Open).
     /// </summary>
-    EntryResult TryDetect(IReadOnlyList<Candle> window, IndicatorSnapshot current);
+    EntryResult TryDetect(
+        IReadOnlyList<Candle> window,
+        IndicatorSnapshot reversalBar,
+        IndicatorSnapshot oversoldBar);
 }

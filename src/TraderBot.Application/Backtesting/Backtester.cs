@@ -12,11 +12,6 @@ using TraderBot.Domain.Models;
 
 namespace TraderBot.Application.Backtesting;
 
-/// <summary>
-/// Бэктестер mean-reversion LONG-стратегии (v1).
-/// Сессия: 07:00–23:00 МСК = 04:00–20:00 UTC. Последний вход: 22:40 МСК (19:40 UTC).
-/// EOD close: 22:50 МСК (19:50 UTC) — принудительный выход, чтобы не держать ночь.
-/// </summary>
 public sealed class Backtester : IBacktester
 {
     private const int SessionStartMinutesUtc = 4 * 60;
@@ -83,14 +78,15 @@ public sealed class Backtester : IBacktester
         decimal maxDd = 0;
         DateTime? currentDay = null;
 
-        // ── DEBUG: счётчики отказов по фильтрам ──
+        // ── DEBUG счётчики ──
         int totalBars = 0, inSession = 0, riskOk = 0, trendOk = 0, setupOk = 0, entryOk = 0;
         int rejectedByTrend = 0, rejectedBySetup = 0, rejectedByEntry = 0;
-        int rejectedRsi = 0, rejectedBb = 0, rejectedBullish = 0, rejectedRange = 0, rejectedVolume = 0, rejectedVwap = 0, rejectedNotReady = 0;
+        int rejectedNotReady = 0, rejectedRsi = 0, rejectedBullish = 0, rejectedRange = 0, rejectedVolume = 0, rejectedVwap = 0;
 
         int i = 0, h2Ptr = -1, m30Ptr = -1;
         var trendTfMin = _indicator.TrendTimeframe.ToMinutes();
         var setupTfMin = _indicator.SetupTimeframe.ToMinutes();
+        var windowSize = _indicator.VolumeAvgPeriod + 1;
 
         while (i < min5.Count - 1)
         {
@@ -101,6 +97,9 @@ public sealed class Backtester : IBacktester
             if (barMinutes < SessionStartMinutesUtc || barMinutes > SessionLastEntryMinutesUtc) { i++; continue; }
             inSession++;
 
+            // Нужен предыдущий бар для проверки RSI(2) на N-1
+            if (i < 1) { i++; continue; }
+
             var day = bar.Time.Date;
             if (currentDay != day) { risk.ResetForNewDay(deposit); currentDay = day; }
             if (!risk.CanTrade) { i++; continue; }
@@ -110,25 +109,23 @@ public sealed class Backtester : IBacktester
             while (m30Ptr + 1 < min30.Count && min30[m30Ptr + 1].Time.AddMinutes(setupTfMin) <= bar.Time) m30Ptr++;
             if (h2Ptr < 0 || m30Ptr < 0) { i++; continue; }
 
-            // Экран 1
+            // Экран 1: тренд
             if (!_trend.IsUptrend(hour2Snap[h2Ptr])) { rejectedByTrend++; i++; continue; }
             trendOk++;
 
-            // Экран 2
+            // Экран 2: setup
             if (!_setup.Evaluate(min30Snap[m30Ptr]).InZone) { rejectedBySetup++; i++; continue; }
             setupOk++;
 
-            // Экран 3
-            var windowSize = Math.Max(_indicator.VolumeAvgPeriod, _indicator.BbPeriod) + 1;
+            // Экран 3: reversal на баре i, oversold на баре i-1
             var window = GetWindow(min5, i, windowSize);
-            var entryCheck = _entry.TryDetect(window, min5Snap[i]);
+            var entryCheck = _entry.TryDetect(window, min5Snap[i], min5Snap[i - 1]);
 
-            // ── DEBUG: разбор причины отказа EntryTrigger по тексту Reason ──
             if (!entryCheck.Triggered)
             {
                 var reason = entryCheck.Reason ?? "";
                 if (reason.Contains("Indicators not ready")) rejectedNotReady++;
-                else if (reason.Contains("RSI fast") || reason.Contains("RSI(7)")) rejectedRsi++;
+                else if (reason.Contains("RSI")) rejectedRsi++;
                 else if (reason.Contains("Not bullish")) rejectedBullish++;
                 else if (reason.Contains("top 30%")) rejectedRange++;
                 else if (reason.Contains("volume")) rejectedVolume++;
@@ -140,7 +137,7 @@ public sealed class Backtester : IBacktester
             }
             entryOk++;
 
-            // Вход следующим баром
+            // Вход на следующем баре по Open
             var entryBar = min5[i + 1];
             var entryMinutes = entryBar.Time.Hour * 60 + entryBar.Time.Minute;
             if (entryMinutes < SessionStartMinutesUtc || entryMinutes > SessionLastEntryMinutesUtc) { i++; continue; }
@@ -187,17 +184,13 @@ public sealed class Backtester : IBacktester
             i = exitIdx + 1;
         }
 
-        // ── DEBUG: сводка фильтров ──
         _logger.LogInformation("=== DEBUG filter stats ===");
-        _logger.LogInformation(
-            "Min5 bars: total={Total}, in-session={InSession}, risk-ok={RiskOk}",
+        _logger.LogInformation("Min5 bars: total={Total}, in-session={InSession}, risk-ok={RiskOk}",
             totalBars, inSession, riskOk);
-        _logger.LogInformation(
-            "Passed trend: {Trend} (rejected {RT}) -> passed setup: {Setup} (rejected {RS}) -> passed entry: {Entry} (rejected {RE})",
+        _logger.LogInformation("Passed trend: {Trend} (rejected {RT}) -> passed setup: {Setup} (rejected {RS}) -> passed entry: {Entry} (rejected {RE})",
             trendOk, rejectedByTrend, setupOk, rejectedBySetup, entryOk, rejectedByEntry);
-        _logger.LogInformation(
-            "Entry rejections: notReady={NotReady}, RSI={Rsi}, NotBullish={Bull}, Range={Range}, Volume={Volume}, VWAP={Vwap}",
-rejectedNotReady, rejectedRsi, rejectedBullish, rejectedRange, rejectedVolume, rejectedVwap);
+        _logger.LogInformation("Entry rejections: notReady={NotReady}, RSI={Rsi}, NotBullish={Bull}, Range={Range}, Volume={Volume}, VWAP={Vwap}",
+            rejectedNotReady, rejectedRsi, rejectedBullish, rejectedRange, rejectedVolume, rejectedVwap);
 
         return ComputeResult(ticker, from, to, options.InitialDeposit, deposit, trades, maxDd);
     }
