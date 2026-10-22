@@ -83,6 +83,11 @@ public sealed class Backtester : IBacktester
         decimal maxDd = 0;
         DateTime? currentDay = null;
 
+        // ── DEBUG: счётчики отказов по фильтрам ──
+        int totalBars = 0, inSession = 0, riskOk = 0, trendOk = 0, setupOk = 0, entryOk = 0;
+        int rejectedByTrend = 0, rejectedBySetup = 0, rejectedByEntry = 0;
+        int rejectedRsi = 0, rejectedBb = 0, rejectedBullish = 0, rejectedRange = 0, rejectedVolume = 0, rejectedVwap = 0, rejectedNotReady = 0;
+
         int i = 0, h2Ptr = -1, m30Ptr = -1;
         var trendTfMin = _indicator.TrendTimeframe.ToMinutes();
         var setupTfMin = _indicator.SetupTimeframe.ToMinutes();
@@ -90,25 +95,52 @@ public sealed class Backtester : IBacktester
         while (i < min5.Count - 1)
         {
             var bar = min5[i];
+            totalBars++;
+
             var barMinutes = bar.Time.Hour * 60 + bar.Time.Minute;
             if (barMinutes < SessionStartMinutesUtc || barMinutes > SessionLastEntryMinutesUtc) { i++; continue; }
+            inSession++;
 
             var day = bar.Time.Date;
             if (currentDay != day) { risk.ResetForNewDay(deposit); currentDay = day; }
             if (!risk.CanTrade) { i++; continue; }
+            riskOk++;
 
             while (h2Ptr + 1 < hour2.Count && hour2[h2Ptr + 1].Time.AddMinutes(trendTfMin) <= bar.Time) h2Ptr++;
             while (m30Ptr + 1 < min30.Count && min30[m30Ptr + 1].Time.AddMinutes(setupTfMin) <= bar.Time) m30Ptr++;
             if (h2Ptr < 0 || m30Ptr < 0) { i++; continue; }
 
-            if (!_trend.IsUptrend(hour2Snap[h2Ptr])) { i++; continue; }
-            if (!_setup.Evaluate(min30Snap[m30Ptr]).InZone) { i++; continue; }
+            // Экран 1
+            if (!_trend.IsUptrend(hour2Snap[h2Ptr])) { rejectedByTrend++; i++; continue; }
+            trendOk++;
 
+            // Экран 2
+            if (!_setup.Evaluate(min30Snap[m30Ptr]).InZone) { rejectedBySetup++; i++; continue; }
+            setupOk++;
+
+            // Экран 3
             var windowSize = Math.Max(_indicator.VolumeAvgPeriod, _indicator.BbPeriod) + 1;
             var window = GetWindow(min5, i, windowSize);
             var entryCheck = _entry.TryDetect(window, min5Snap[i]);
-            if (!entryCheck.Triggered) { i++; continue; }
 
+            // ── DEBUG: разбор причины отказа EntryTrigger по тексту Reason ──
+            if (!entryCheck.Triggered)
+            {
+                var reason = entryCheck.Reason ?? "";
+                if (reason.Contains("Indicators not ready")) rejectedNotReady++;
+                else if (reason.Contains("RSI fast") || reason.Contains("RSI(7)")) rejectedRsi++;
+                else if (reason.Contains("Not bullish")) rejectedBullish++;
+                else if (reason.Contains("top 30%")) rejectedRange++;
+                else if (reason.Contains("volume")) rejectedVolume++;
+                else if (reason.Contains("VWAP")) rejectedVwap++;
+
+                rejectedByEntry++;
+                i++;
+                continue;
+            }
+            entryOk++;
+
+            // Вход следующим баром
             var entryBar = min5[i + 1];
             var entryMinutes = entryBar.Time.Hour * 60 + entryBar.Time.Minute;
             if (entryMinutes < SessionStartMinutesUtc || entryMinutes > SessionLastEntryMinutesUtc) { i++; continue; }
@@ -154,6 +186,18 @@ public sealed class Backtester : IBacktester
             risk.RegisterTrade(outcome, pnl);
             i = exitIdx + 1;
         }
+
+        // ── DEBUG: сводка фильтров ──
+        _logger.LogInformation("=== DEBUG filter stats ===");
+        _logger.LogInformation(
+            "Min5 bars: total={Total}, in-session={InSession}, risk-ok={RiskOk}",
+            totalBars, inSession, riskOk);
+        _logger.LogInformation(
+            "Passed trend: {Trend} (rejected {RT}) -> passed setup: {Setup} (rejected {RS}) -> passed entry: {Entry} (rejected {RE})",
+            trendOk, rejectedByTrend, setupOk, rejectedBySetup, entryOk, rejectedByEntry);
+        _logger.LogInformation(
+            "Entry rejections: notReady={NotReady}, RSI={Rsi}, NotBullish={Bull}, Range={Range}, Volume={Volume}, VWAP={Vwap}",
+rejectedNotReady, rejectedRsi, rejectedBullish, rejectedRange, rejectedVolume, rejectedVwap);
 
         return ComputeResult(ticker, from, to, options.InitialDeposit, deposit, trades, maxDd);
     }
